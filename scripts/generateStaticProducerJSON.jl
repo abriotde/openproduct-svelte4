@@ -1,22 +1,23 @@
-#!/bin/env julia
+#!/usr/bin/env julia
 #=
 	Script for regenerate static JSON data for producers : static/data/producers_[AREA].json
-=#
 
-# import Pkg; Pkg.add("JSON")
-# import Pkg; Pkg.add("MySQL")
-using ArgParse, Tables
+	Usage (from the scripts/ folder): ./generateStaticProducerJSON.jl [AREA ...]   (all areas by default)
+	As a library (see generate_static.jl) : include this file, then call
+	GenerateStaticProducerJSON.generate(db [, areas]). Nothing runs on include.
+=#
+# Bootstrap once per process: connect.jl defines OpenProduct, ROOT_PATH ... in Main.
+isdefined(Main, :OpenProduct) || include("connect.jl")
+
+module GenerateStaticProducerJSON
 using DataFrames
 import JSON, DBInterface
-
-include("connect.jl")
-dbConnection = OpenProduct.get_connection(ROOT_PATH)
-
+import ..OpenProduct
 
 #=
 	Load all producer from an area.
 =#
-function loadArea(departement::Int64)
+function loadArea(db, departement::Int64)
 	# println("loadArea(",departement,")")
 	departementStr = string(departement)
 	sql = "Select id, latitude lat, longitude lng, p.company_name as name,
@@ -35,11 +36,8 @@ function loadArea(departement::Int64)
 			AND status in ('actif','unknown','to-check')
 		GROUP BY p.id"
 	# println("SQL:", sql)
-	result = DBInterface.execute(dbConnection, sql)
-	# producers = rowtable(result)
-	col_names = LibPQ.column_names(result)
+	result = DBInterface.execute(db, sql)
 	df = DataFrames.DataFrame(result)
-	# producers = [Dict(col_names .=> row) for row in eachrow(df)]
 	filepath = "../static/data/producers_"*departementStr*".json"
 	file = open(filepath, "w") do file
 		write(file, "{\"id\":"*departementStr*",\"producers\":[\n")
@@ -55,7 +53,7 @@ function loadArea(departement::Int64)
 			# Convert to dict for JSON.json() and to store list inside.
 			producer_dict = Dict(names(producer) .=> values(producer))
 			# Convert production ids to names
-			producer_dict["production"] = OpenProduct.convert_product_ids_to_list(producer[:production], dbConnection)
+			producer_dict["production"] = OpenProduct.convert_product_ids_to_list(producer[:production], db)
 
 			# Convert tags to theire translations
 			# mytag = producer[:tag]
@@ -73,32 +71,47 @@ function loadArea(departement::Int64)
 	println(" File '"*filepath*"' writed.")
 end
 
-
-OpenProduct.loadProducts(dbConnection)
-if length(ARGS)>0
-	for area in ARGS
-		loadArea(parse(Int64, area))
-	end
-else
+function getAreas(db)::Vector{Int}
 	areas::Vector{Int} = []
 	sql = "SELECT case WHEN p.post_code > 200 THEN (p.post_code / 1000)::integer ELSE p.post_code END AS area
 		FROM producers p
 		WHERE post_code IS NOT null and post_code>0
 		group by area
 		order by area"
-	areasRes = DBInterface.execute(dbConnection,sql)
+	areasRes = DBInterface.execute(db,sql)
 	for area in areasRes
 		if area[1] === missing
-			println("Error : null postCode in producer")
-			exit()
+			error("null postCode in producer")
 		end
 		push!(areas, area[1])
 	end
-	println(areas)
+	areas
+end
+
+# The connection is opened and closed by the caller. areas empty = all areas.
+function generate(db, areas::Vector{Int}=Int[])
+	OpenProduct.loadProducts(db)
+	if isempty(areas)
+		areas = getAreas(db)
+		println(areas)
+	end
 	for area in areas
-		loadArea(area)
+		loadArea(db, area)
 	end
 end
 
-DBInterface.close!(dbConnection)
+function main(argv=ARGS)
+	db = OpenProduct.get_connection(Main.ROOT_PATH)
+	try
+		generate(db, [parse(Int, a) for a in argv])
+	finally
+		DBInterface.close!(db)
+	end
+end
 
+end # module GenerateStaticProducerJSON
+
+# Run only when started as a script, not when included by generate_static.jl.
+if abspath(PROGRAM_FILE) == @__FILE__
+	GenerateStaticProducerJSON.main(ARGS)
+end

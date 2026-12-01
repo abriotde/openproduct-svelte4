@@ -1,17 +1,18 @@
 #!/bin/bash
 
-DUMP_PATH=../openproduct-db/db/data
 PRODUTION_HOST=openproduct
-PRODUCTION_SCRIPT_DIR=/home/kaja9241/openproduct-svelte4/scripts
+PRODUCTION_HOME_DIR=/home/kaja9241/
+DUMP_PATH=$PRODUCTION_HOME_DIR/openproduct-db/db/data
+PRODUCTION_SCRIPT_DIR=$PRODUCTION_HOME_DIR/scripts
 
 ENV=""
 if [ -e .env.local ]; then
         echo "Developpement environment"
 	source .env.local
         ENV=dev
-else if [ -e .env.production ]; then
+else if [ -e $PRODUCTION_HOME_DIR/.env ]; then
         echo "Production environment"
-	source .env.production
+	source $PRODUCTION_HOME_DIR/.env
         ENV=prod
 else
         echo "Unknown environment => Exit"

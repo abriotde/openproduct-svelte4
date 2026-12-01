@@ -41,6 +41,7 @@ Pkg.add("Gumbo") # Parse HTML
 Pkg.add("Cascadia") # CSS selector
 Pkg.add("GZip")
 Pkg.add("Memoization")
+Pkg.add("Cascadia")
 EOF
 
 

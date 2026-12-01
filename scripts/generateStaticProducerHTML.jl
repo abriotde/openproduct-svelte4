@@ -1,26 +1,30 @@
-#!/bin/env julia
+#!/usr/bin/env julia
 #=
 # Script to generate HTML producer page used to get details from /map pins : static/data/producers/producer_[ID].html.
-# 
+#
+# Run from the scripts/ folder (paths are relative to it). As a library (see generate_static.jl) :
+# include this file, then call GenerateStaticProducerHTML.generate(db). Nothing runs on include.
 =#
+# Bootstrap once per process: connect.jl defines OpenProduct, ROOT_PATH ... in Main.
+isdefined(Main, :OpenProduct) || include("connect.jl")
 
-import JSON, OteraEngine, Dates, DBInterface
+module GenerateStaticProducerHTML
+import JSON, OteraEngine, Dates, DBInterface, LibPQ
 using DataFrames
-DEBUG=true
+import ..OpenProduct
 
-include("connect.jl")
-dbConnection = OpenProduct.get_connection(ROOT_PATH)
+DEBUG=true
 
 TemplateProducerPage = missing
 
-function generateStaticProducerPage(filepath::String, producer::DataFrameRow{DataFrame, DataFrames.Index}, col_names::Vector{String})
+function generateStaticProducerPage(db, filepath::String, producer::DataFrameRow{DataFrame, DataFrames.Index}, col_names::Vector{String})
 	# println("generateStaticProducerPage(",filepath,",",producer,")")
 	if ismissing(TemplateProducerPage)
 		global TemplateProducerPage = OteraEngine.Template("./templateProducerPage.html")
 	end
 	open(filepath, "w") do fd
 		producer_dict = Dict(names(producer) .=> values(producer))
-		producer_dict["production"] = join(OpenProduct.convert_product_ids_to_list(producer_dict["production"], dbConnection), ", ")
+		producer_dict["production"] = join(OpenProduct.convert_product_ids_to_list(producer_dict["production"], db), ", ")
 		producer_dict["tag"] = join([tag.label for tag in OpenProduct.convert_tag_to_list(producer_dict["tag"])], ", ")
 		# println("Dict:", producer_dict)
 		dictionary = Dict{Symbol, String}(
@@ -31,7 +35,7 @@ function generateStaticProducerPage(filepath::String, producer::DataFrameRow{Dat
 	# println("File ",filepath," written.")
 end
 
-function generateStaticProducerPages(webrootpath::String, webpath::String; useCache=false)
+function generateStaticProducerPages(db, webrootpath::String, webpath::String; useCache=false)
 	if DEBUG; println("generateStaticProducerPages(",webrootpath,",",webpath,")"); end
 	mindate = "2000-01-01 00:00:00"
 	sql = "Select case when updated_at>='"*mindate*"' then 0 else 1 end ok, id, latitude lat, longitude lng, company_name as name,
@@ -52,7 +56,7 @@ function generateStaticProducerPages(webrootpath::String, webpath::String; useCa
 	if DEBUG
 		println("SQL:",sql)
 	end
-	producers = DBInterface.execute(dbConnection, sql)
+	producers = DBInterface.execute(db, sql)
 	weburl = webpath*"/producer_%d.html"
 	nb::Int = 0
 	nbDone::Int = 0
@@ -62,7 +66,7 @@ function generateStaticProducerPages(webrootpath::String, webpath::String; useCa
 	for producer in eachrow(df)
 		if producer[:ok]==0
 			producerFilepath = webrootpath*replace(weburl, "%d"=>string(producer[:id]))
-			generateStaticProducerPage(producerFilepath, producer, col_names)
+			generateStaticProducerPage(db, producerFilepath, producer, col_names)
 			nbDone += 1
 			if nbDone%1000==0
 				print(".")
@@ -83,5 +87,21 @@ function generateStaticProducerPages(webrootpath::String, webpath::String; useCa
 	println(string(nb)*" producers in file '"*filepath*"' writed (",string(nbDone),").")
 end
 
-generateStaticProducerPages("../static","/producers", useCache=true)
+# The connection is opened and closed by the caller.
+generate(db) = generateStaticProducerPages(db, "../static", "/producers", useCache=true)
 
+function main(argv=ARGS)
+	db = OpenProduct.get_connection(Main.ROOT_PATH)
+	try
+		generate(db)
+	finally
+		DBInterface.close!(db)
+	end
+end
+
+end # module GenerateStaticProducerHTML
+
+# Run only when started as a script, not when included by generate_static.jl.
+if abspath(PROGRAM_FILE) == @__FILE__
+	GenerateStaticProducerHTML.main(ARGS)
+end

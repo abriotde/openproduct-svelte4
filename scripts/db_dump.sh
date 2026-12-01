@@ -1,7 +1,7 @@
 #!/bin/bash
 
-cd ${0/db_dump.sh/}/..
-source scripts/config.sh
+cd $(dirname 0)
+source config.sh
 
 # for table in products product_relationships; do
 # 	echo " - table:$table"
